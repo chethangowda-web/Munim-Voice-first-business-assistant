@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { speakText } from '../tts.js';
+import { CheckIcon, SmartphoneIcon } from './Icons.jsx';
 import SarvamMicButton from './SarvamMicButton.jsx';
 
 export default function CustomerPromisePage({ token }) {
@@ -109,7 +110,10 @@ export default function CustomerPromisePage({ token }) {
   return (
     <div className="promise-shell">
       <div className="promise-card">
-        <span className="badge mock">CUSTOMER 2ND-PHONE VIEW · MOCKED WHATSAPP LINK</span>
+        <span className="badge mock">
+          <SmartphoneIcon size={12} />
+          <span>CUSTOMER 2ND-PHONE VIEW · MOCKED WHATSAPP LINK</span>
+        </span>
         <h1 style={{ margin: '12px 0 4px', fontSize: 22 }}>{info.shopName}</h1>
         <p style={{ color: 'var(--muted)', margin: 0 }}>
           Namaste <strong>{info.customer?.name}</strong> ji
@@ -118,7 +122,8 @@ export default function CustomerPromisePage({ token }) {
           <div style={{ marginTop: 10 }}>
             <select
               className="btn btn-outline"
-              style={{ fontSize: 12, padding: '6px 10px' }}
+              aria-label="Select language"
+              style={{ fontSize: 12, padding: '8px 12px' }}
               value={selectedLang}
               onChange={(e) => setSelectedLang(e.target.value)}
             >
@@ -207,8 +212,9 @@ export default function CustomerPromisePage({ token }) {
             {preview && (
               <div className="confirm-banner valid" style={{ marginTop: 14 }}>
                 <div style={{ fontWeight: 700, marginBottom: 6 }}>{preview.readBackText}</div>
-                <button className="btn btn-green" disabled={loading} onClick={handleConfirm}>
-                  "Haan" — Confirm Promise
+                <button type="button" className="btn btn-green" disabled={loading} onClick={handleConfirm}>
+                  <CheckIcon size={16} />
+                  <span>&quot;Haan&quot; — Confirm Promise</span>
                 </button>
               </div>
             )}
