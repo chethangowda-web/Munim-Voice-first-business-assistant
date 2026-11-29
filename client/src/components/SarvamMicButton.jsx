@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { MicIcon } from './Icons.jsx';
 
 export default function SarvamMicButton({ language = 'hi-IN', onTranscript, label = 'Sarvam Mic' }) {
   const [recording, setRecording] = useState(false);
@@ -63,8 +64,10 @@ export default function SarvamMicButton({ language = 'hi-IN', onTranscript, labe
       disabled={busy}
       onClick={recording ? stopRecording : startRecording}
       title="Record speech with Sarvam Saaras STT"
+      aria-label={busy ? 'Transcribing speech' : recording ? 'Stop recording and transcribe' : label}
     >
-      {busy ? 'Transcribing...' : recording ? 'Stop & Transcribe' : label}
+      <MicIcon size={16} />
+      <span>{busy ? 'Transcribing...' : recording ? 'Stop & Transcribe' : label}</span>
     </button>
   );
 }
