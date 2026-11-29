@@ -18,19 +18,18 @@ export default function App() {
   if (pathMatch) {
     return <CustomerPromisePage token={pathMatch[1]} />;
   }
-  return <ShopkeeperDashboard />;
+  return <MobileShopkeeperApp />;
 }
 
-function ShopkeeperDashboard() {
+function MobileShopkeeperApp() {
   const [state, setState] = useState(null);
+  const [tab, setTab] = useState('home'); // 'home' | 'khata' | 'stock' | 'proof'
   const [mode, setMode] = useState('auto');
   const [transcript, setTranscript] = useState('');
   const [parseResult, setParseResult] = useState(null);
   const [toast, setToast] = useState('');
-  const [showBuildLog, setShowBuildLog] = useState(false);
-  const [sarvamStatus, setSarvamStatus] = useState({ configured: false, languages: [] });
-  const [mobileTab, setMobileTab] = useState('home'); // 'home' | 'khata' | 'stock' | 'proof'
-  const [pipeStage, setPipeStage] = useState(1); // 1=Flow/Mic, 2=Extract, 3=Validate, 4=Confirm
+  const [sarvamLanguages, setSarvamLanguages] = useState([]);
+  const [voiceSheetOpen, setVoiceSheetOpen] = useState(false);
 
   const inputRef = useRef(null);
   const lastKeyTimeRef = useRef(0);
@@ -43,39 +42,33 @@ function ShopkeeperDashboard() {
     ]);
     setState(await stateRes.json());
     if (sarvamRes.ok) {
-      setSarvamStatus(await sarvamRes.json());
+      const s = await sarvamRes.json();
+      setSarvamLanguages(s.languages || []);
     }
   }
 
   useEffect(() => {
     fetchState();
     const es = new EventSource('/api/events');
-    es.addEventListener('state_updated', (e) => {
-      setState(JSON.parse(e.data));
-    });
+    es.addEventListener('state_updated', (e) => setState(JSON.parse(e.data)));
     es.addEventListener('promise_received', (e) => {
-      const data = JSON.parse(e.data);
-      const p = data.promise;
+      const p = JSON.parse(e.data).promise;
       const msg = `Live Promise! ${p.customerName} promised ₹${p.amount} on ${p.dateLabel}`;
       setToast(msg);
       speakText(msg, state?.language);
-      setTimeout(() => setToast(''), 6000);
+      setTimeout(() => setToast(''), 5000);
     });
-    setTimeout(() => inputRef.current?.focus(), 150);
+    setTimeout(() => inputRef.current?.focus(), 200);
     return () => es.close();
   }, []);
 
   function handleKeyDown(e) {
     if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) {
       const now = Date.now();
-      if (now - lastKeyTimeRef.current > 40) {
-        typedBurstRef.current += 1;
-      }
+      if (now - lastKeyTimeRef.current > 40) typedBurstRef.current += 1;
       lastKeyTimeRef.current = now;
     }
-    if (e.key === 'Enter') {
-      handleParse();
-    }
+    if (e.key === 'Enter') handleParse();
   }
 
   async function handleParse(overrideText = null, overrideMode = null) {
@@ -91,13 +84,11 @@ function ShopkeeperDashboard() {
       if (/^(nahi|nahin|no|cancel|radd)$/.test(lower)) {
         setParseResult(null);
         setTranscript('');
-        setPipeStage(1);
         speakText('Cancel kar diya.', state?.language);
         return;
       }
     }
 
-    setPipeStage(2);
     const isChip = overrideText !== null;
     const typedChars = isChip ? 0 : typedBurstRef.current;
     typedBurstRef.current = 0;
@@ -114,10 +105,8 @@ function ShopkeeperDashboard() {
     });
     const data = await res.json();
     setParseResult(data);
-    setPipeStage(data.valid ? 4 : 3);
-    if (data.readBackText) {
-      speakText(data.readBackText, state?.language);
-    }
+    setVoiceSheetOpen(true);
+    if (data.readBackText) speakText(data.readBackText, state?.language);
     fetchState();
   }
 
@@ -139,7 +128,7 @@ function ShopkeeperDashboard() {
       setTimeout(() => setToast(''), 4000);
       setParseResult(null);
       setTranscript('');
-      setPipeStage(1);
+      setVoiceSheetOpen(false);
       inputRef.current?.focus();
     }
   }
@@ -148,11 +137,10 @@ function ShopkeeperDashboard() {
     await fetch('/api/demo/reset', { method: 'POST' });
     setParseResult(null);
     setTranscript('');
-    setPipeStage(1);
+    setVoiceSheetOpen(false);
     typedBurstRef.current = 0;
-    setToast('Demo state reset cleanly!');
-    setTimeout(() => setToast(''), 3000);
-    inputRef.current?.focus();
+    setToast('Demo reset cleanly!');
+    setTimeout(() => setToast(''), 2500);
   }
 
   async function handleLanguageChange(lang) {
@@ -170,7 +158,13 @@ function ShopkeeperDashboard() {
   }
 
   if (!state) {
-    return <div className="app-shell">Loading Munim...</div>;
+    return (
+      <div className="mobile-viewport">
+        <div className="mobile-frame items-center justify-center p-6 text-slate-500 font-semibold">
+          Loading Munim...
+        </div>
+      </div>
+    );
   }
 
   const totalChars = state.metrics.typedChars + state.metrics.voiceChars;
@@ -178,477 +172,522 @@ function ShopkeeperDashboard() {
   const plainPct = Math.round((state.metrics.plainCorrect / state.metrics.plainTotal) * 100);
   const primedPct = Math.round((state.metrics.primedCorrect / state.metrics.primedTotal) * 100);
   const totalUdhaar = state.customers.reduce((s, c) => s + c.balance, 0);
-  const daily = state.dailySummary || {
-    revenue: 0,
-    expenses: 0,
-    cashIn: 0,
-    upiIn: 0,
-    creditGiven: 0,
-    netCashBalance: 0,
-  };
+  const daily = state.dailySummary || { revenue: 0, cashIn: 0, upiIn: 0, creditGiven: 0, expenses: 0 };
   const lowStockCount = state.catalogue.filter((i) => (i.stock ?? 0) <= (i.lowStockThreshold ?? 5)).length;
-
-  const reminderFullUrl =
-    parseResult?.reminder?.promise?.token
-      ? `${window.location.origin}/promise/${parseResult.reminder.promise.token}`
-      : '';
+  const reminderFullUrl = parseResult?.reminder?.promise?.token
+    ? `${window.location.origin}/promise/${parseResult.reminder.promise.token}`
+    : '';
 
   return (
-    <div className="app-shell">
-      {/* Midnight Hero Header + KPI Strip */}
-      <header className="hero-header">
-        <div className="topbar">
-          <div className="brand">
-            <div className="brand-badge">M</div>
-            <div>
-              <h1>Munim · {state.shopName}</h1>
-              <p>Two-way voice kirana credit book · India Runs on Voice</p>
+    <div className="mobile-viewport">
+      <div className="mobile-frame">
+        {/* Compact Native App Header */}
+        <header className="m-header">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-orange-500 to-amber-500 text-white font-extrabold text-lg grid place-items-center shadow-lg">
+                M
+              </div>
+              <div>
+                <h1 className="text-base font-extrabold leading-tight m-0">Munim</h1>
+                <p className="text-[11px] text-slate-300 m-0">{state.shopName}</p>
+              </div>
             </div>
-          </div>
 
-          <div className="topbar-actions">
-            <select
-              className="glass-btn"
-              value={state.language}
-              onChange={(e) => handleLanguageChange(e.target.value)}
-            >
-              {(sarvamStatus.languages?.length > 0
-                ? sarvamStatus.languages
-                : [{ code: 'hi-IN', label: 'Hindi / Hinglish' }, { code: 'kn-IN', label: 'Kannada' }]
-              ).map((l) => (
-                <option key={l.code} value={l.code}>
-                  {l.label}
-                </option>
-              ))}
-            </select>
-            <a className="glass-btn" href="/api/dictionary.csv" download>
-              Flow CSV
-            </a>
-            <button className="glass-btn" onClick={() => setShowBuildLog((v) => !v)}>
-              Build Log
-            </button>
-            <button className="glass-btn" onClick={handleResetDemo}>
-              Reset
-            </button>
-          </div>
-        </div>
-
-        <div className="hero-kpis">
-          <div className="hero-kpi">
-            <div className="hero-kpi-label">Typed Chars</div>
-            <div className="hero-kpi-val num">{state.metrics.typedChars}</div>
-            <div className="hero-kpi-sub">Voice Share: {voiceShare}%</div>
-          </div>
-          <div className="hero-kpi">
-            <div className="hero-kpi-label">Market Udhaar</div>
-            <div className="hero-kpi-val num">₹{totalUdhaar}</div>
-            <div className="hero-kpi-sub">{state.promises.filter((p) => p.status === 'promised').length} Active Promises</div>
-          </div>
-          <div className="hero-kpi">
-            <div className="hero-kpi-label">Voice Speed</div>
-            <div className="hero-kpi-val num">{state.metrics.avgVoiceSeconds}s</div>
-            <div className="hero-kpi-sub">4.4× faster than typing</div>
-          </div>
-          <div className="hero-kpi">
-            <div className="hero-kpi-label">Dict Accuracy</div>
-            <div className="hero-kpi-val num">{plainPct}% → {primedPct}%</div>
-            <div className="hero-kpi-sub">+{primedPct - plainPct}% primed gain</div>
-          </div>
-        </div>
-      </header>
-
-      {showBuildLog && (
-        <div className="card">
-          <h2>
-            Spoken Build Log (Hands-Free with Wispr Flow)
-            <button className="chip" onClick={() => setShowBuildLog(false)}>Close</button>
-          </h2>
-          {state.buildLog.map((b, idx) => (
-            <div className="list-row" key={idx}>
-              <span><strong>{b.time}</strong> — {b.note}</span>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Voice Command Console (Always accessible on Home tab or Desktop) */}
-      <div className={mobileTab !== 'home' ? 'mobile-section-hidden' : ''}>
-        <section className="dictation-hero">
-          <div className="pipeline-bar">
-            <span className={`pipe-step ${pipeStage >= 1 ? 'active' : ''}`}>1. Flow / Sarvam Speech</span>
-            <span>→</span>
-            <span className={`pipe-step ${pipeStage >= 2 ? 'active' : ''}`}>2. Intent &amp; JSON</span>
-            <span>→</span>
-            <span className={`pipe-step ${pipeStage >= 3 ? 'active' : ''}`}>3. Deterministic Math</span>
-            <span>→</span>
-            <span className={`pipe-step ${pipeStage >= 4 ? 'done' : ''}`}>4. TTS "Haan" Confirm</span>
-          </div>
-
-          <div className="mode-tabs">
-            {[
-              ['auto', 'Auto'],
-              ['sale', 'Sale / Udhaar'],
-              ['stock', 'Inventory'],
-              ['expense', 'Expense'],
-              ['shelf', 'Shelf Walk'],
-              ['query', 'Query'],
-              ['reminder', 'Reminder'],
-            ].map(([key, label]) => (
-              <button
-                key={key}
-                className={`tab-btn ${mode === key ? 'active' : ''}`}
-                onClick={() => {
-                  setMode(key);
-                  inputRef.current?.focus();
-                }}
+            <div className="flex items-center gap-1.5">
+              <select
+                className="bg-white/15 text-white text-[11px] font-bold rounded-lg px-2 py-1.5 border border-white/20 outline-none max-w-[118px]"
+                value={state.language}
+                onChange={(e) => handleLanguageChange(e.target.value)}
               >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          <div className="dictation-box-wrap">
-            <input
-              ref={inputRef}
-              className="dictation-input"
-              placeholder='Speak via Wispr Flow or Sarvam Mic: "Raju ko 2 kilo cheeni, 90... nahi, 95 rupaye..."'
-              value={transcript}
-              onChange={(e) => setTranscript(e.target.value)}
-              onKeyDown={handleKeyDown}
-            />
-            <div className="dictation-actions">
-              <SarvamMicButton
-                language={state.language}
-                label="Sarvam Mic"
-                onTranscript={(text) => {
-                  setTranscript(text);
-                  handleParse(text);
-                }}
-              />
-              <button className="btn btn-primary" onClick={() => handleParse()}>
-                Process
+                {(sarvamLanguages.length > 0
+                  ? sarvamLanguages
+                  : [{ code: 'hi-IN', label: 'Hindi / Hinglish' }, { code: 'kn-IN', label: 'Kannada' }]
+                ).map((l) => (
+                  <option key={l.code} value={l.code} className="text-slate-900 bg-white">
+                    {l.label}
+                  </option>
+                ))}
+              </select>
+              <button
+                onClick={handleResetDemo}
+                className="bg-white/15 text-white text-[11px] font-bold rounded-lg px-2.5 py-1.5 border border-white/20"
+              >
+                Reset
               </button>
             </div>
           </div>
 
-          <div className="chips-scroll">
-            {DEMO_CHIPS.map((c) => (
-              <button
-                key={c.label}
-                className="chip"
-                onClick={() => {
-                  setTranscript(c.text);
-                  handleParse(c.text, c.label === 'Shelf Walk' ? 'shelf' : 'auto');
-                }}
-              >
-                {c.label}
-              </button>
-            ))}
+          {/* Horizontal Swipeable KPI Stories */}
+          <div className="h-scroll mt-3.5">
+            <div className="kpi-pill">
+              <div className="text-[10px] uppercase tracking-wider text-slate-300 font-bold">Market Udhaar</div>
+              <div className="text-xl font-extrabold num mt-0.5">₹{totalUdhaar}</div>
+              <div className="text-[10px] text-emerald-300 font-semibold">
+                {state.promises.filter((p) => p.status === 'promised').length} Active Promises
+              </div>
+            </div>
+            <div className="kpi-pill">
+              <div className="text-[10px] uppercase tracking-wider text-slate-300 font-bold">Today's Sales</div>
+              <div className="text-xl font-extrabold num mt-0.5">₹{daily.revenue}</div>
+              <div className="text-[10px] text-sky-300 font-semibold">
+                C ₹{daily.cashIn} · U ₹{daily.upiIn}
+              </div>
+            </div>
+            <div className="kpi-pill">
+              <div className="text-[10px] uppercase tracking-wider text-slate-300 font-bold">Typed Chars</div>
+              <div className="text-xl font-extrabold num mt-0.5">{state.metrics.typedChars}</div>
+              <div className="text-[10px] text-emerald-300 font-semibold">Voice {voiceShare}%</div>
+            </div>
+            <div className="kpi-pill">
+              <div className="text-[10px] uppercase tracking-wider text-slate-300 font-bold">Dict Accuracy</div>
+              <div className="text-xl font-extrabold num mt-0.5">{primedPct}%</div>
+              <div className="text-[10px] text-amber-300 font-semibold">Up from {plainPct}%</div>
+            </div>
           </div>
+        </header>
 
-          {parseResult && (
-            <div className={`confirm-banner ${parseResult.valid ? 'valid' : 'invalid'}`}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-                <div>
-                  <span className="badge" style={{ marginRight: 8 }}>
-                    {parseResult.intent?.toUpperCase()}
+        {/* Scrollable App Body */}
+        <main className="p-3.5 space-y-3.5 flex-1">
+          {/* Always-Ready Quick Voice Bar on Home */}
+          {tab === 'home' && (
+            <>
+              <div className="bg-white rounded-2xl p-3.5 shadow-sm border border-slate-200">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-extrabold text-slate-700 uppercase tracking-wide">
+                    Wispr Flow / Sarvam Voice
                   </span>
-                  <strong>{parseResult.readBackText}</strong>
-                  {parseResult.warnings?.length > 0 && (
-                    <div style={{ fontSize: 12, color: '#92400e', marginTop: 4 }}>
-                      Note: {parseResult.warnings.join(' ')}
+                  <span className="badge bg-orange-50 text-orange-600 border border-orange-200">
+                    0 Typing Mode
+                  </span>
+                </div>
+                <input
+                  ref={inputRef}
+                  className="dictation-input"
+                  placeholder='Speak: "Raju ko 2 kilo cheeni, 90... nahi, 95..."'
+                  value={transcript}
+                  onChange={(e) => setTranscript(e.target.value)}
+                  onKeyDown={handleKeyDown}
+                />
+                <div className="flex gap-2 mt-2.5">
+                  <SarvamMicButton
+                    language={state.language}
+                    label="Sarvam Mic"
+                    onTranscript={(t) => {
+                      setTranscript(t);
+                      handleParse(t);
+                    }}
+                  />
+                  <button className="btn btn-primary flex-1" onClick={() => handleParse()}>
+                    Process Voice
+                  </button>
+                </div>
+
+                <div className="h-scroll mt-2.5">
+                  {DEMO_CHIPS.map((c) => (
+                    <button
+                      key={c.label}
+                      className="chip"
+                      onClick={() => {
+                        setTranscript(c.text);
+                        handleParse(c.text, c.label === 'Shelf Walk' ? 'shelf' : 'auto');
+                      }}
+                    >
+                      {c.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Daily Business Summary Mini Grid */}
+              <div className="bg-white rounded-2xl p-3.5 shadow-sm border border-slate-200">
+                <div className="flex items-center justify-between mb-2.5">
+                  <h2 className="text-sm font-extrabold m-0">Daily Business Summary</h2>
+                  <button
+                    className="chip"
+                    onClick={() =>
+                      speakText(
+                        `Today you sold ₹${daily.revenue}. Cash ₹${daily.cashIn}. UPI ₹${daily.upiIn}. Credit ₹${daily.creditGiven}. Expenses ₹${daily.expenses}.`,
+                        state.language
+                      )
+                    }
+                  >
+                    Read Aloud
+                  </button>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="bg-slate-50 rounded-xl p-2.5 border border-slate-100">
+                    <div className="text-[10px] font-bold text-slate-500 uppercase">Cash In</div>
+                    <div className="text-base font-extrabold text-emerald-600 num">₹{daily.cashIn}</div>
+                  </div>
+                  <div className="bg-slate-50 rounded-xl p-2.5 border border-slate-100">
+                    <div className="text-[10px] font-bold text-slate-500 uppercase">UPI In</div>
+                    <div className="text-base font-extrabold text-blue-600 num">₹{daily.upiIn}</div>
+                  </div>
+                  <div className="bg-slate-50 rounded-xl p-2.5 border border-slate-100">
+                    <div className="text-[10px] font-bold text-slate-500 uppercase">Expenses</div>
+                    <div className="text-base font-extrabold text-red-600 num">₹{daily.expenses}</div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Recent Ledger Feed */}
+              <div className="bg-white rounded-2xl p-3.5 shadow-sm border border-slate-200">
+                <div className="flex items-center justify-between mb-2">
+                  <h2 className="text-sm font-extrabold m-0">Recent Ledger</h2>
+                  <span className="badge bg-blue-50 text-blue-700">{state.transactions.length} entries</span>
+                </div>
+                <div className="divide-y divide-slate-100">
+                  {state.transactions.slice(0, 4).map((tx) => (
+                    <div key={tx.id} className="py-2.5 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-slate-900 truncate">
+                          {tx.customerName} · {tx.items?.map((i) => `${i.qty} ${i.name}`).join(', ') || 'Sale'}
+                        </div>
+                        <div className="text-[11px] text-slate-500 truncate">"{tx.rawTranscript}"</div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="text-sm font-extrabold num">₹{tx.total}</div>
+                        <div className="text-[10px] text-slate-400">
+                          C ₹{tx.cash || 0} · U ₹{tx.upi || 0} · Cr ₹{tx.credit || 0}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* Khata & Promises Tab */}
+          {tab === 'khata' && (
+            <div className="bg-white rounded-2xl p-3.5 shadow-sm border border-slate-200">
+              <div className="flex items-center justify-between mb-2">
+                <h2 className="text-sm font-extrabold m-0">Customer Khata &amp; Promises</h2>
+                <span className="badge bg-blue-50 text-blue-700">{state.customers.length}</span>
+              </div>
+              <div className="divide-y divide-slate-100">
+                {state.customers.map((c) => {
+                  const latestPromise = state.promises.find((p) => p.customerId === c.id);
+                  return (
+                    <div key={c.id} className="py-3 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-700 font-extrabold grid place-items-center shrink-0">
+                          {c.name.charAt(0)}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <strong className="text-sm">{c.name}</strong>
+                            <span className="badge bg-slate-100 text-slate-600">{c.language}</span>
+                          </div>
+                          {latestPromise && (
+                            <div className="mt-1 flex flex-wrap items-center gap-1">
+                              {latestPromise.status === 'promised' && (
+                                <span className="badge bg-amber-50 text-amber-700">
+                                  PENDING: ₹{latestPromise.amount} ({latestPromise.dateLabel})
+                                </span>
+                              )}
+                              {latestPromise.status === 'fulfilled' && (
+                                <span className="badge bg-emerald-50 text-emerald-700">FULFILLED</span>
+                              )}
+                              {latestPromise.status === 'overdue' && (
+                                <span className="badge bg-red-50 text-red-700">
+                                  OVERDUE: ₹{latestPromise.amount}
+                                </span>
+                              )}
+                              {latestPromise.status === 'awaiting_customer' && (
+                                <a
+                                  href={`/promise/${latestPromise.token}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="text-[11px] font-bold text-orange-600 underline"
+                                >
+                                  Open Phone 2 ↗
+                                </a>
+                              )}
+                              {latestPromise.status === 'promised' && (
+                                <button
+                                  className="chip py-0.5 px-2 text-[10px]"
+                                  onClick={() => handleSimulateOverdue(latestPromise.id)}
+                                >
+                                  Sim Overdue
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="text-base font-extrabold num">₹{c.balance}</div>
+                        <button
+                          className="chip mt-1 py-0.5 px-2.5 text-[11px]"
+                          onClick={() => handleParse(`${c.name} ko reminder bhej do`, 'reminder')}
+                        >
+                          Remind
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Inventory & Expenses Tab */}
+          {tab === 'stock' && (
+            <>
+              <div className="bg-white rounded-2xl p-3.5 shadow-sm border border-slate-200">
+                <div className="flex items-center justify-between mb-2">
+                  <h2 className="text-sm font-extrabold m-0">Voice Inventory</h2>
+                  <span className={`badge ${lowStockCount > 0 ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-700'}`}>
+                    {lowStockCount} Low Stock
+                  </span>
+                </div>
+                <div className="divide-y divide-slate-100">
+                  {state.catalogue.map((item) => {
+                    const isLow = (item.stock ?? 0) <= (item.lowStockThreshold ?? 5);
+                    return (
+                      <div key={item.id} className="py-2.5 flex items-center justify-between">
+                        <div>
+                          <strong className="text-sm">{item.name}</strong>
+                          <span className="text-xs text-slate-500"> · ₹{item.price}/{item.unit}</span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          {isLow && <span className="badge bg-red-50 text-red-700">LOW</span>}
+                          <strong className="text-sm num">{item.stock ?? 0} {item.unit}</strong>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="bg-white rounded-2xl p-3.5 shadow-sm border border-slate-200">
+                <h2 className="text-sm font-extrabold m-0 mb-2">Shop Expenses</h2>
+                <div className="divide-y divide-slate-100">
+                  {(state.expenses || []).map((exp) => (
+                    <div key={exp.id} className="py-2 flex items-center justify-between">
+                      <span className="text-sm font-semibold">{exp.title} ({exp.paymentMode?.toUpperCase()})</span>
+                      <strong className="text-sm text-red-600 num">-₹{exp.amount}</strong>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* Flow Proof & Mishear Memory Tab */}
+          {tab === 'proof' && (
+            <>
+              <div className="bg-white rounded-2xl p-3.5 shadow-sm border border-slate-200">
+                <div className="flex items-center justify-between mb-3">
+                  <h2 className="text-sm font-extrabold m-0">Wispr Flow Dictionary Proof</h2>
+                  <a href="/api/dictionary.csv" download className="chip">
+                    Export CSV
+                  </a>
+                </div>
+                <div className="space-y-2.5">
+                  <div>
+                    <div className="flex justify-between text-xs font-semibold mb-1">
+                      <span>Plain Dictation</span>
+                      <span className="num">{plainPct}% ({state.metrics.plainCorrect}/{state.metrics.plainTotal})</span>
+                    </div>
+                    <div className="h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                      <div className="h-full bg-slate-400 rounded-full" style={{ width: `${plainPct}%` }} />
+                    </div>
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-xs font-semibold mb-1">
+                      <span>Shop Dictionary + Mishear Memory</span>
+                      <span className="text-emerald-600 num">{primedPct}% ({state.metrics.primedCorrect}/{state.metrics.primedTotal})</span>
+                    </div>
+                    <div className="h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                      <div className="h-full bg-emerald-500 rounded-full" style={{ width: `${primedPct}%` }} />
+                    </div>
+                  </div>
+                </div>
+
+                <h3 className="text-xs font-extrabold uppercase text-slate-500 mt-4 mb-2">Mishear Memory</h3>
+                <div className="divide-y divide-slate-100">
+                  {state.mishears.map((mh) => (
+                    <div key={mh.id} className="py-2 flex items-center justify-between text-xs">
+                      <span>
+                        <span className="line-through text-red-500">{mh.wrong}</span> →{' '}
+                        <strong className="text-emerald-600">{mh.right}</strong>
+                      </span>
+                      <span className="text-slate-400">{mh.context}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="bg-white rounded-2xl p-3.5 shadow-sm border border-slate-200">
+                <h2 className="text-sm font-extrabold m-0 mb-2">Spoken Build Log</h2>
+                <div className="space-y-1.5 text-xs text-slate-600">
+                  {state.buildLog.map((b, i) => (
+                    <div key={i}><strong>{b.time}</strong> — {b.note}</div>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+        </main>
+
+        {/* Native Mobile Bottom Navigation with Raised Center Voice FAB */}
+        <nav className="m-bottom-nav">
+          <button className={`m-nav-btn ${tab === 'home' ? 'active' : ''}`} onClick={() => setTab('home')}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+              <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+            </svg>
+            <span>Home</span>
+          </button>
+          <button className={`m-nav-btn ${tab === 'khata' ? 'active' : ''}`} onClick={() => setTab('khata')}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+              <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+              <circle cx="9" cy="7" r="4" />
+            </svg>
+            <span>Khata</span>
+          </button>
+
+          <button
+            className="m-voice-fab"
+            onClick={() => {
+              setVoiceSheetOpen(true);
+              setTimeout(() => inputRef.current?.focus(), 150);
+            }}
+            title="Voice Command"
+          >
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
+              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+              <line x1="12" y1="19" x2="12" y2="23" />
+            </svg>
+          </button>
+
+          <button className={`m-nav-btn ${tab === 'stock' ? 'active' : ''}`} onClick={() => setTab('stock')}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+              <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
+            </svg>
+            <span>Stock</span>
+          </button>
+          <button className={`m-nav-btn ${tab === 'proof' ? 'active' : ''}`} onClick={() => setTab('proof')}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+              <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+            </svg>
+            <span>Proof</span>
+          </button>
+        </nav>
+
+        {/* Slide-Up Bottom Sheet for Voice Input, Confirmation & QR Share */}
+        {voiceSheetOpen && (
+          <div className="sheet-backdrop" onClick={() => setVoiceSheetOpen(false)}>
+            <div className="sheet-panel" onClick={(e) => e.stopPropagation()}>
+              <div className="sheet-handle" />
+              <div className="flex items-center justify-between mb-2">
+                <strong className="text-sm">Voice Command &amp; Confirm</strong>
+                <button className="text-xs font-bold text-slate-400" onClick={() => setVoiceSheetOpen(false)}>
+                  Close
+                </button>
+              </div>
+
+              <div className="h-scroll mb-2.5">
+                {[
+                  ['auto', 'Auto'],
+                  ['sale', 'Sale'],
+                  ['stock', 'Stock'],
+                  ['expense', 'Expense'],
+                  ['query', 'Query'],
+                  ['reminder', 'Remind'],
+                ].map(([k, lbl]) => (
+                  <button
+                    key={k}
+                    className={`chip ${mode === k ? '!bg-slate-900 !text-white !border-slate-900' : ''}`}
+                    onClick={() => setMode(k)}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+
+              <input
+                className="dictation-input mb-2.5"
+                placeholder='Speak via Wispr Flow or Sarvam Mic...'
+                value={transcript}
+                onChange={(e) => setTranscript(e.target.value)}
+                onKeyDown={handleKeyDown}
+              />
+
+              <div className="flex gap-2 mb-3">
+                <SarvamMicButton
+                  language={state.language}
+                  label="Sarvam Mic"
+                  onTranscript={(t) => {
+                    setTranscript(t);
+                    handleParse(t);
+                  }}
+                />
+                <button className="btn btn-primary flex-1" onClick={() => handleParse()}>
+                  Process
+                </button>
+              </div>
+
+              {parseResult && (
+                <div className={`p-3.5 rounded-2xl border ${parseResult.valid ? 'bg-emerald-50 border-emerald-200' : 'bg-red-50 border-red-200'}`}>
+                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 mb-1">
+                    {parseResult.intent}
+                  </div>
+                  <div className="text-sm font-bold text-slate-900 mb-2.5">{parseResult.readBackText}</div>
+
+                  {['sale', 'shelf', 'payment', 'stock', 'expense'].includes(parseResult.intent) && parseResult.valid && (
+                    <div className="flex gap-2">
+                      <button className="btn btn-green flex-1" onClick={handleConfirm}>
+                        "Haan" — Save
+                      </button>
+                      <button className="btn btn-outline" onClick={() => setParseResult(null)}>
+                        Cancel
+                      </button>
+                    </div>
+                  )}
+
+                  {parseResult.intent === 'reminder' && parseResult.valid && parseResult.reminder && (
+                    <div className="mt-3 pt-3 border-t border-emerald-200 flex flex-col items-center text-center gap-2.5">
+                      <div className="bg-white p-2 rounded-xl border border-slate-200">
+                        <img
+                          src={`https://api.qrserver.com/v1/create-qr-code/?size=130x130&data=${encodeURIComponent(reminderFullUrl)}`}
+                          alt="Scan on Phone 2"
+                          width={130}
+                          height={130}
+                        />
+                      </div>
+                      <div className="text-[11px] text-slate-600">{parseResult.reminder.message}</div>
+                      <div className="flex gap-2 w-full">
+                        <a
+                          className="btn btn-green flex-1"
+                          href={parseResult.reminder.whatsappUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          WhatsApp
+                        </a>
+                        <a
+                          className="btn btn-accent flex-1"
+                          href={`/promise/${parseResult.reminder.promise.token}`}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          Open Phone 2
+                        </a>
+                      </div>
                     </div>
                   )}
                 </div>
-
-                {['sale', 'shelf', 'payment', 'stock', 'expense'].includes(parseResult.intent) && parseResult.valid && (
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <button className="btn btn-green" onClick={handleConfirm}>
-                      "Haan" — Save
-                    </button>
-                    <button className="btn btn-outline" onClick={() => { setParseResult(null); setPipeStage(1); }}>
-                      Cancel
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {parseResult.intent === 'reminder' && parseResult.valid && parseResult.reminder && (
-                <div className="reminder-qr-box">
-                  <div className="qr-frame">
-                    <img
-                      src={`https://api.qrserver.com/v1/create-qr-code/?size=110x110&data=${encodeURIComponent(reminderFullUrl)}`}
-                      alt="Scan for Phone 2"
-                      width={110}
-                      height={110}
-                    />
-                    <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--muted)' }}>Scan on Phone 2</div>
-                  </div>
-                  <div style={{ flex: 1, minWidth: 200 }}>
-                    <div style={{ fontSize: 12, marginBottom: 8 }}>
-                      <span className="badge mock" style={{ marginRight: 6 }}>MOCKED WHATSAPP SHARE</span>
-                      {parseResult.reminder.message}
-                    </div>
-                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                      <a
-                        className="btn btn-green"
-                        href={parseResult.reminder.whatsappUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        WhatsApp Share
-                      </a>
-                      <a
-                        className="btn btn-accent"
-                        href={`/promise/${parseResult.reminder.promise.token}`}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        Open Phone 2 Link
-                      </a>
-                    </div>
-                  </div>
-                </div>
               )}
             </div>
-          )}
-        </section>
-
-        {/* Daily Business Summary */}
-        <section className="card">
-          <h2>
-            <span>Daily Business Summary</span>
-            <button
-              className="chip"
-              onClick={() =>
-                speakText(
-                  `Today you sold ₹${daily.revenue}. Cash ₹${daily.cashIn}. UPI ₹${daily.upiIn}. Credit ₹${daily.creditGiven}. Expenses ₹${daily.expenses}.`,
-                  state.language
-                )
-              }
-            >
-              Read Aloud
-            </button>
-          </h2>
-          <div className="daily-strip">
-            <div className="mini-stat">
-              <div className="mini-stat-label">Revenue</div>
-              <div className="mini-stat-val num">₹{daily.revenue}</div>
-            </div>
-            <div className="mini-stat">
-              <div className="mini-stat-label">Cash In</div>
-              <div className="mini-stat-val num" style={{ color: 'var(--emerald)' }}>₹{daily.cashIn}</div>
-            </div>
-            <div className="mini-stat">
-              <div className="mini-stat-label">UPI In</div>
-              <div className="mini-stat-val num" style={{ color: 'var(--primary)' }}>₹{daily.upiIn}</div>
-            </div>
-            <div className="mini-stat">
-              <div className="mini-stat-label">Credit</div>
-              <div className="mini-stat-val num" style={{ color: 'var(--saffron)' }}>₹{daily.creditGiven}</div>
-            </div>
-            <div className="mini-stat">
-              <div className="mini-stat-label">Expenses</div>
-              <div className="mini-stat-val num" style={{ color: 'var(--red)' }}>₹{daily.expenses}</div>
-            </div>
           </div>
-        </section>
+        )}
+
+        {toast && <div className="toast-live">{toast}</div>}
       </div>
-
-      {/* Main 2-Column Bento */}
-      <div className="grid-2">
-        {/* Left Column: Customers + Ledger */}
-        <div className={mobileTab !== 'home' && mobileTab !== 'khata' ? 'mobile-section-hidden' : ''}>
-          <div className="card">
-            <h2>
-              Customer Khata &amp; Promises
-              <span className="badge">{state.customers.length} Customers</span>
-            </h2>
-            {state.customers.map((c) => {
-              const latestPromise = state.promises.find((p) => p.customerId === c.id);
-              return (
-                <div className="customer-row" key={c.id}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                    <div className="avatar">{c.name.charAt(0)}</div>
-                    <div style={{ minWidth: 0 }}>
-                      <div>
-                        <strong>{c.name}</strong> <span className="badge">{c.language}</span>
-                      </div>
-                      {latestPromise && (
-                        <div style={{ fontSize: 11, marginTop: 4 }}>
-                          {latestPromise.status === 'promised' && (
-                            <span className="badge amber">
-                              PENDING: ₹{latestPromise.amount} ({latestPromise.dateLabel})
-                            </span>
-                          )}
-                          {latestPromise.status === 'fulfilled' && (
-                            <span className="badge green">FULFILLED</span>
-                          )}
-                          {latestPromise.status === 'overdue' && (
-                            <span className="badge red">
-                              OVERDUE: ₹{latestPromise.amount} ({latestPromise.dueDate})
-                            </span>
-                          )}
-                          {latestPromise.status === 'awaiting_customer' && (
-                            <a href={`/promise/${latestPromise.token}`} target="_blank" rel="noreferrer">
-                              Awaiting Phone 2 Promise ↗
-                            </a>
-                          )}
-                          {latestPromise.status === 'promised' && (
-                            <button
-                              className="chip"
-                              style={{ marginLeft: 6 }}
-                              onClick={() => handleSimulateOverdue(latestPromise.id)}
-                            >
-                              Sim Overdue
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-                    <strong className="num" style={{ fontSize: 16 }}>₹{c.balance}</strong>
-                    <button
-                      className="chip"
-                      onClick={() => handleParse(`${c.name} ko reminder bhej do`, 'reminder')}
-                    >
-                      Remind
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          <div className="card">
-            <h2>
-              Recent Ledger Entries
-              <span className="badge">{state.transactions.length}</span>
-            </h2>
-            {state.transactions.slice(0, 6).map((tx) => (
-              <div className="list-row" key={tx.id}>
-                <div style={{ minWidth: 0 }}>
-                  <strong>{tx.customerName}</strong> —{' '}
-                  {tx.items?.map((i) => `${i.qty} ${i.unit} ${i.name}`).join(', ') || 'Sale'}
-                  <div style={{ fontSize: 12, color: 'var(--muted)', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    "{tx.rawTranscript}"
-                  </div>
-                </div>
-                <div style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                  <strong className="num">₹{tx.total}</strong>
-                  <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-                    C ₹{tx.cash || 0} · U ₹{tx.upi || 0} · Cr ₹{tx.credit || 0}
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Right Column: Inventory + Expenses + Mishear Accuracy Proof */}
-        <div>
-          <div className={mobileTab !== 'home' && mobileTab !== 'stock' ? 'mobile-section-hidden' : ''}>
-            <div className="card">
-              <h2>
-                Voice Inventory
-                <span className={`badge ${lowStockCount > 0 ? 'red' : 'green'}`}>
-                  {lowStockCount} Low Stock · {state.catalogue.length} SKUs
-                </span>
-              </h2>
-              {state.catalogue.map((item) => {
-                const isLow = (item.stock ?? 0) <= (item.lowStockThreshold ?? 5);
-                return (
-                  <div className="list-row" key={item.id}>
-                    <span>
-                      <strong>{item.name}</strong> ({item.unit}) · ₹{item.price}
-                    </span>
-                    <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      {isLow && <span className="badge red">LOW</span>}
-                      <strong className="num">{item.stock ?? 0} {item.unit}</strong>
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="card">
-              <h2>
-                Shop Expenses
-                <span className="badge">{(state.expenses || []).length}</span>
-              </h2>
-              {(state.expenses || []).slice(0, 4).map((exp) => (
-                <div className="list-row" key={exp.id}>
-                  <span>
-                    <strong>{exp.title}</strong> ({exp.paymentMode?.toUpperCase()})
-                  </span>
-                  <strong className="num" style={{ color: 'var(--red)' }}>-₹{exp.amount}</strong>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className={mobileTab !== 'home' && mobileTab !== 'proof' ? 'mobile-section-hidden' : ''}>
-            <div className="card">
-              <h2>
-                Wispr Flow Dictionary Proof
-                <span className="badge green">{primedPct}% Primed</span>
-              </h2>
-              <div className="acc-bar-wrap">
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
-                  <span>Plain Dictation</span>
-                  <strong className="num">{plainPct}% ({state.metrics.plainCorrect}/{state.metrics.plainTotal})</strong>
-                </div>
-                <div className="acc-track">
-                  <div className="acc-fill-plain" style={{ width: `${plainPct}%` }} />
-                </div>
-              </div>
-              <div className="acc-bar-wrap" style={{ marginBottom: 12 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
-                  <span>Shop Dictionary + Mishear Memory</span>
-                  <strong className="num" style={{ color: 'var(--emerald)' }}>
-                    {primedPct}% ({state.metrics.primedCorrect}/{state.metrics.primedTotal})
-                  </strong>
-                </div>
-                <div className="acc-track">
-                  <div className="acc-fill-primed" style={{ width: `${primedPct}%` }} />
-                </div>
-              </div>
-
-              {state.mishears.map((mh) => (
-                <div className="list-row" key={mh.id}>
-                  <span>
-                    <span style={{ textDecoration: 'line-through', color: 'var(--red)' }}>{mh.wrong}</span>
-                    {' → '}
-                    <strong style={{ color: 'var(--emerald)' }}>{mh.right}</strong>
-                  </span>
-                  <span style={{ fontSize: 11, color: 'var(--muted)' }}>{mh.context}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Mobile Bottom Navigation */}
-      <nav className="mobile-nav">
-        {[
-          ['home', 'Home'],
-          ['khata', 'Khata'],
-          ['stock', 'Inventory'],
-          ['proof', 'Flow Proof'],
-        ].map(([tab, label]) => (
-          <button
-            key={tab}
-            className={`mobile-nav-btn ${mobileTab === tab ? 'active' : ''}`}
-            onClick={() => setMobileTab(tab)}
-          >
-            <span>{label}</span>
-          </button>
-        ))}
-      </nav>
-
-      {toast && <div className="toast-live">{toast}</div>}
     </div>
   );
 }
