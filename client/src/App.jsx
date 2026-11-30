@@ -4,6 +4,7 @@ import AnimatedBarChart from './components/charts/AnimatedBarChart';
 import AnimatedDonutChart from './components/charts/AnimatedDonutChart';
 import VoiceMicCenter from './components/VoiceMicCenter';
 import CustomerPromisePage from './components/CustomerPromisePage.jsx';
+import NotificationDrawer from './components/NotificationDrawer.jsx';
 import { parseVoiceIntent } from './voiceAiBridge';
 
 export default function App() {
@@ -17,6 +18,62 @@ export default function App() {
   const [isListening, setIsListening] = useState(false);
   const [transcript, setTranscript] = useState('');
   const [parsedPromise, setParsedPromise] = useState(null);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [toastMsg, setToastMsg] = useState('');
+  const [notifications, setNotifications] = useState([
+    {
+      id: 'n-overdue-1',
+      type: 'overdue',
+      icon: '⚠️',
+      title: 'Overdue Udhaar Alert',
+      message: 'Anil Gupta owes ₹1,450 (overdue by 4 days). Send a voice reminder?',
+      time: '10m ago',
+      read: false,
+      actionLabel: 'Open Khata',
+      targetTab: 'khata',
+    },
+    {
+      id: 'n-promise-1',
+      type: 'info',
+      icon: '🤝',
+      title: 'Repayment Promise Pending',
+      message: 'Rakesh Sharma promised ₹500 for Saturday (Atta & Oil).',
+      time: '1h ago',
+      read: false,
+      actionLabel: 'View Promise',
+      targetTab: 'khata',
+    },
+    {
+      id: 'n-stock-1',
+      type: 'info',
+      icon: '📦',
+      title: 'Low Stock Warning',
+      message: 'Parle-G (4 packets) & Rice (3 kg) are below threshold.',
+      time: '2h ago',
+      read: true,
+      actionLabel: 'Check Stock',
+      targetTab: 'stock',
+    },
+  ]);
+
+  const pushNotification = ({ type = 'info', icon = '🔔', title, message, actionLabel, targetTab }) => {
+    setNotifications((prev) => [
+      {
+        id: `n-${Date.now()}`,
+        type,
+        icon,
+        title,
+        message,
+        time: 'Just now',
+        read: false,
+        actionLabel,
+        targetTab,
+      },
+      ...prev,
+    ]);
+    setToastMsg(`${icon} ${message}`);
+    setTimeout(() => setToastMsg(''), 4000);
+  };
 
   // Dynamic state for Khata Ledgers so voice commands add or cut out entries automatically
   const [khataLedgers, setKhataLedgers] = useState([
@@ -198,7 +255,14 @@ export default function App() {
         todayTotal: prev.todayTotal + parsedPromise.amount
       }));
 
-      alert(`✅ Khata updated: Received ₹${parsedPromise.amount} from ${parsedPromise.customer}. Balance settled!`);
+      pushNotification({
+        type: 'success',
+        icon: '✅',
+        title: 'Payment Received (Voice)',
+        message: `Received ₹${parsedPromise.amount} from ${parsedPromise.customer}. Balance settled!`,
+        actionLabel: 'View Khata',
+        targetTab: 'khata',
+      });
     } else {
       // "Ramesh ne udhaar liya": Add new credit debt entry to Khata
       const newEntry = {
@@ -220,7 +284,14 @@ export default function App() {
         pendingCustomersCount: prev.pendingCustomersCount + 1
       }));
 
-      alert(`📝 Khata updated: Added ₹${parsedPromise.amount} Udhaar for ${parsedPromise.customer}.`);
+      pushNotification({
+        type: 'info',
+        icon: '📝',
+        title: 'New Udhaar Recorded',
+        message: `Added ₹${parsedPromise.amount} Udhaar for ${parsedPromise.customer}.`,
+        actionLabel: 'View Khata',
+        targetTab: 'khata',
+      });
     }
 
     setParsedPromise(null);
@@ -255,12 +326,15 @@ export default function App() {
             className="app-icon-btn" 
             title="Notifications" 
             type="button"
-            onClick={() => alert(`Ledger synced: ${khataLedgers.length} records active.`)}
+            onClick={() => setNotifOpen(true)}
           >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
               <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
             </svg>
+            {notifications.filter((n) => !n.read).length > 0 && (
+              <span className="notif-badge">{notifications.filter((n) => !n.read).length}</span>
+            )}
           </button>
         </div>
       </header>
@@ -566,6 +640,30 @@ export default function App() {
           </span>
         </button>
       </nav>
+
+      <NotificationDrawer
+        open={notifOpen}
+        onClose={() => setNotifOpen(false)}
+        notifications={notifications}
+        onMarkRead={(id) =>
+          setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)))
+        }
+        onMarkAllRead={() =>
+          setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))
+        }
+        onClearAll={() => setNotifications([])}
+        onAction={(n) => {
+          setNotifications((prev) => prev.map((item) => (item.id === n.id ? { ...item, read: true } : item)));
+          if (n.targetTab) setActiveTab(n.targetTab);
+          setNotifOpen(false);
+        }}
+      />
+
+      {toastMsg && (
+        <div className="app-toast" role="status">
+          <span>{toastMsg}</span>
+        </div>
+      )}
     </div>
   );
 }
