@@ -1,0 +1,11 @@
+.git
+.env
+munim-backend/.env
+munim-backend/.venv
+node_modules
+client/node_modules
+client/dist
+data
+*.db
+__pycache__
+.pytest_cache
